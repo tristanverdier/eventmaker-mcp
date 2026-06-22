@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "eventmaker": {
+      "command": "ruby",
+      "args": ["/Users/tristanverdier/dev/eventmaker/bin/eventmaker-mcp"],
+      "env": {
+        "EVENTMAKER_AUTH_TOKEN": "votre_jeton_api_eventmaker"
+      }
+    }
+  }
+}

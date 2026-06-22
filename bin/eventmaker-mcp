@@ -1,0 +1,51 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Entry point for the Eventmaker MCP server (stdio transport).
+#
+#   EVENTMAKER_AUTH_TOKEN=xxx bin/eventmaker-mcp
+#
+# Optional env:
+#   EVENTMAKER_BASE_URL  override API base (default https://app.eventmaker.io/api/v1)
+
+$stdout.sync = true
+$stderr.sync = true
+
+lib = File.expand_path("../lib", __dir__)
+$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
+
+require "eventmaker/mcp_server"
+
+# Load a sibling .env (simple KEY=VALUE parser) if present, without overriding
+# variables already set in the environment.
+def load_dotenv(path)
+  return unless File.file?(path)
+
+  File.foreach(path) do |line|
+    line = line.strip
+    next if line.empty? || line.start_with?("#")
+
+    key, _, value = line.partition("=")
+    key = key.strip
+    next if key.empty? || ENV.key?(key)
+
+    value = value.strip.gsub(/\A["']|["']\z/, "")
+    ENV[key] = value
+  end
+end
+
+load_dotenv(File.expand_path("../.env", __dir__))
+
+token = ENV["EVENTMAKER_AUTH_TOKEN"]
+if token.nil? || token.empty?
+  warn "[eventmaker-mcp] EVENTMAKER_AUTH_TOKEN manquant. " \
+       "Définissez-le dans l'environnement ou dans un fichier .env."
+  exit 1
+end
+
+client = Eventmaker::Client.new(
+  auth_token: token,
+  base_url: ENV["EVENTMAKER_BASE_URL"]
+)
+
+Eventmaker::McpServer.new(client: client).run
