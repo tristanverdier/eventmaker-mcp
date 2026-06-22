@@ -56,9 +56,9 @@ module Eventmaker
               },
               group_by: {
                 type: "string",
-                description: "Champ de regroupement optionnel: guest_category_id, population, " \
-                             "payment_status, label_ids. Si absent, renvoie un total global.",
-                enum: %w[guest_category_id population payment_status label_ids]
+                description: "Champ de regroupement optionnel (guest_category_id, population, " \
+                             "payment_status, rsvp_status, label_ids, ou un champ personnalisé). " \
+                             "Si absent, renvoie un total global."
               },
               extra_query: {
                 type: "string",
@@ -129,6 +129,84 @@ module Eventmaker
             required: ["event_id"],
             additionalProperties: false
           }
+        },
+        {
+          name: "list_checkin_points",
+          description: "Liste les points de check-in (accesspoints) d'un évènement : " \
+                       "points d'accès physiques ET sessions virtuelles. Renvoie id, nom, " \
+                       "type, capacité. Utile pour récupérer un accesspoint_id.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              event_id: { type: "string", description: "Identifiant de l'évènement (_id)." }
+            },
+            required: ["event_id"],
+            additionalProperties: false
+          }
+        },
+        {
+          name: "attendance_by_checkin_point",
+          description: "Fréquentation PAR point de check-in : pour chaque accesspoint, " \
+                       "nombre de participants acceptés (check-ins) et, en option, refusés. " \
+                       "Filtres de date d'inscription optionnels. " \
+                       "Répond à 'combien de check-ins par point / par session ?'.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              event_id: { type: "string", description: "Identifiant de l'évènement (_id)." },
+              include_rejected: {
+                type: "boolean",
+                description: "Inclure aussi le nombre de refusés par point (défaut: false).",
+                default: false
+              },
+              registered_after: { type: "string", description: "Filtrer: inscriptions après cette date (YYYY-MM-DD)." },
+              registered_before: { type: "string", description: "Filtrer: inscriptions avant cette date (YYYY-MM-DD)." }
+            },
+            required: ["event_id"],
+            additionalProperties: false
+          }
+        },
+        {
+          name: "checkin_point_consumption",
+          description: "Statistiques de consommation par session / point de check-in " \
+                       "(rapport 'sessions virtuelles' / live_consumption) : réservés, " \
+                       "spectateurs live, vues en replay, temps moyen passé, messages de chat, durée.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              event_id: { type: "string", description: "Identifiant de l'évènement (_id)." },
+              type: {
+                type: "string",
+                description: "Type de point: 'session' (défaut) ou 'meeting'.",
+                enum: %w[session meeting]
+              }
+            },
+            required: ["event_id"],
+            additionalProperties: false
+          }
+        },
+        {
+          name: "attendance_by_field",
+          description: "Fréquentation SELON UN CHAMP : répartition du nombre d'inscrits " \
+                       "regroupés par n'importe quel champ participant (catégorie, population, " \
+                       "statut RSVP, champ personnalisé…), avec filtres de date optionnels. " \
+                       "Les guest_category_id sont résolus en noms quand c'est possible.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              event_id: { type: "string", description: "Identifiant de l'évènement (_id)." },
+              field: {
+                type: "string",
+                description: "Champ de regroupement : guest_category_id, population, " \
+                             "payment_status, rsvp_status, ou la clef d'un champ personnalisé."
+              },
+              registered_after: { type: "string", description: "Filtrer: inscriptions après cette date (YYYY-MM-DD)." },
+              registered_before: { type: "string", description: "Filtrer: inscriptions avant cette date (YYYY-MM-DD)." },
+              extra_query: { type: "string", description: "Filtres bruts additionnels (tokens 'clef:valeur')." }
+            },
+            required: %w[event_id field],
+            additionalProperties: false
+          }
         }
       ]
     end
@@ -144,6 +222,10 @@ module Eventmaker
       when "list_guest_categories" then list_guest_categories(args)
       when "list_guests"          then list_guests(args)
       when "register_guest"       then register_guest(args)
+      when "list_checkin_points"  then list_checkin_points(args)
+      when "attendance_by_checkin_point" then attendance_by_checkin_point(args)
+      when "checkin_point_consumption"   then checkin_point_consumption(args)
+      when "attendance_by_field"  then attendance_by_field(args)
       else
         raise ArgumentError, "Tool inconnu: #{name}"
       end
@@ -198,8 +280,10 @@ module Eventmaker
       }
       result[:query] = q unless q.nil?
       if field
+        breakdown = rows.map { |r| { value: r["_id"], count: r["count"] } }
+        breakdown = resolve_category_names(event_id, breakdown) if field == "guest_category_id"
         result[:group_by] = field
-        result[:breakdown] = rows.map { |r| { value: r["_id"], count: r["count"] } }
+        result[:breakdown] = breakdown
       end
       result
     end
@@ -236,6 +320,108 @@ module Eventmaker
       attrs = args.reject { |k, _| k == "event_id" }
       created = @client.create_guest(event_id, attrs)
       { created: true, guest: created }
+    end
+
+    def list_checkin_points(args)
+      points = Array(@client.list_accesspoints(fetch!(args, "event_id")))
+      points.map do |p|
+        { id: p["_id"], name: p["name"], type: p["accesspoint_type"] || p["type"],
+          capacity: p["capacity"], checkinable: p["checkinable"] }
+      end
+    end
+
+    def attendance_by_checkin_point(args)
+      event_id = fetch!(args, "event_id")
+      base_q = build_query(args) # date filters, if any
+      points = Array(@client.list_accesspoints(event_id))
+
+      rows = points.map do |p|
+        id = p["_id"]
+        accepted = count_with_q(event_id, merge_q("accepted_at:\"#{id}\"", base_q))
+        row = { checkin_point: p["name"], accesspoint_id: id, accepted: accepted }
+        if truthy?(args["include_rejected"])
+          row[:rejected] = count_with_q(event_id, merge_q("rejected_at:\"#{id}\"", base_q))
+        end
+        row
+      end
+      rows.sort_by! { |r| -r[:accepted].to_i }
+
+      {
+        event_id: event_id,
+        filters: date_filters(args),
+        total_accepted: rows.sum { |r| r[:accepted].to_i },
+        by_checkin_point: rows
+      }
+    end
+
+    def checkin_point_consumption(args)
+      event_id = fetch!(args, "event_id")
+      type = args["type"] || "session"
+      points = Array(@client.accesspoints_live_consumption(event_id, type: type))
+      {
+        event_id: event_id,
+        type: type,
+        sessions: points.map do |p|
+          {
+            name: p["name"],
+            id: p["_id"],
+            nb_reserved: p["nb_reserved"],            # inscrits/réservés à la session
+            live_viewers: p["subscriber_count"],      # spectateurs live (uniques)
+            replay_views: p["replay_count"],          # vues en replay
+            avg_minutes_spent: p["avg_time_spent_by_attendee"],
+            chat_messages: p["live_session_chat_messages_count"],
+            live_duration_seconds: p["live_duration_in_seconds"],
+            capacity: p["capacity"]
+          }
+        end
+      }
+    end
+
+    def attendance_by_field(args)
+      event_id = fetch!(args, "event_id")
+      field = fetch!(args, "field")
+      q = build_query(args)
+
+      rows = Array(@client.guests_statistics(event_id, stat_types: "count", field: field, q: q))
+      breakdown = rows.map { |r| { value: r["_id"], count: r["count"] } }
+      breakdown = resolve_category_names(event_id, breakdown) if field == "guest_category_id"
+
+      {
+        event_id: event_id,
+        field: field,
+        filters: date_filters(args),
+        total: rows.sum { |r| (r["count"] || 0).to_i },
+        breakdown: breakdown
+      }
+    end
+
+    # --- helpers -------------------------------------------------------------
+
+    def count_with_q(event_id, q)
+      rows = Array(@client.guests_statistics(event_id, stat_types: "count", q: q))
+      rows.sum { |r| (r["count"] || 0).to_i }
+    end
+
+    def merge_q(*parts)
+      parts.compact.map { |p| p.to_s.strip }.reject(&:empty?).join(" ")
+    end
+
+    def date_filters(args)
+      { registered_after: args["registered_after"],
+        registered_before: args["registered_before"] }.reject { |_, v| v.nil? }
+    end
+
+    # Replace guest_category_id values with their human names (best effort).
+    def resolve_category_names(event_id, breakdown)
+      names = Array(@client.list_guest_categories(event_id))
+                .each_with_object({}) { |c, h| h[c["_id"]] = c["name"] }
+      breakdown.map { |row| row.merge(name: names[row[:value]]) }
+    rescue Eventmaker::Client::Error
+      breakdown
+    end
+
+    def truthy?(v)
+      v == true || v.to_s.downcase == "true"
     end
 
     # Turn registered_after/before + extra_query into the Eventmaker `q` string.

@@ -74,6 +74,10 @@ Dans `claude_desktop_config.json` :
 | `list_guest_categories` | Catégories de participants (id + nom). |
 | `list_guests` | Liste paginée des participants (recherche, filtre catégorie). |
 | `register_guest` | **Inscrit** un participant (email, prénom, nom, catégorie…). |
+| `attendance_by_field` | **Fréquentation selon un champ** : inscrits regroupés par n'importe quel champ (catégorie, population, RSVP, champ perso), filtres de date. |
+| `list_checkin_points` | Liste les points de check-in / sessions (accesspoints) : id, nom, type, capacité. |
+| `attendance_by_checkin_point` | **Fréquentation par point de check-in** : acceptés (et refusés en option) par point, filtres de date. |
+| `checkin_point_consumption` | **Sessions virtuelles** : réservés, spectateurs live, vues replay, temps moyen, messages de chat, durée. |
 
 ### Exemples de questions naturelles
 
@@ -95,6 +99,12 @@ Base : `https://app.eventmaker.io/api/v1` — authentification par
 | `GET /events/:id/guest_categories.json` | Catégories |
 | `GET /events/:id/guests.json?page=N` | Liste paginée (500/page) |
 | `POST /events/:id/guests.json` | Inscription d'un participant |
+| `GET /events/:id/accesspoints.json` | Liste des points de check-in / sessions |
+| `GET /events/:id/accesspoints/live_consumption.json?type=session` | Consommation par session (réservés, live, replay, temps moyen…) |
+
+**Fréquentation par point de check-in** : on compte via `guests/statistics.json`
+avec `q=accepted_at:"<accesspoint_id>"` (acceptés) ou `rejected_at:"<id>"` (refusés),
+pour chaque accesspoint.
 
 ### Le paramètre `q` (filtres de `guests/statistics.json`)
 

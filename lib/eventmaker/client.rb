@@ -74,6 +74,21 @@ module Eventmaker
       get("/events/#{event_id}/guests/statistics.json", params)
     end
 
+    # GET /events/:id/accesspoints.json — list check-in points (accesspoints):
+    # physical access points and virtual sessions.
+    def list_accesspoints(event_id)
+      get("/events/#{event_id}/accesspoints.json")
+    end
+
+    # GET /events/:id/accesspoints/live_consumption.json — per check-in point /
+    # session consumption metrics (reserved, live viewers, replays, avg time…).
+    #   type: "session" (default) or "meeting"
+    def accesspoints_live_consumption(event_id, type: "session", page: 1)
+      params = { "page" => page }
+      params["type"] = type if type
+      get("/events/#{event_id}/accesspoints/live_consumption.json", params)
+    end
+
     # POST /events/:id/guests.json — register a participant.
     # `attrs` is a hash of guest fields (email, first_name, last_name,
     # guest_category_id, company_name, position, phone_number, uid, …).
