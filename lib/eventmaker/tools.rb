@@ -189,8 +189,11 @@ module Eventmaker
           name: "attendance_by_field",
           description: "Fréquentation SELON UN CHAMP : répartition du nombre d'inscrits " \
                        "regroupés par n'importe quel champ participant (catégorie, population, " \
-                       "statut RSVP, champ personnalisé…), avec filtres de date optionnels. " \
-                       "Les guest_category_id sont résolus en noms quand c'est possible.",
+                       "statut RSVP, company_name, champ personnalisé…), avec filtres de date. " \
+                       "Un seul appel à l'API de stats — ne parcourt PAS la liste des participants. " \
+                       "Résultats triés par effectif décroissant ; les guest_category_id sont résolus en noms. " \
+                       "Pour un champ à forte cardinalité comme company_name, augmenter 'limit' " \
+                       "(défaut serveur ~200) ou utiliser 'top' pour ne garder que les N premiers.",
           inputSchema: {
             type: "object",
             properties: {
@@ -198,7 +201,15 @@ module Eventmaker
               field: {
                 type: "string",
                 description: "Champ de regroupement : guest_category_id, population, " \
-                             "payment_status, rsvp_status, ou la clef d'un champ personnalisé."
+                             "payment_status, rsvp_status, company_name, ou la clef d'un champ personnalisé."
+              },
+              limit: {
+                type: "integer",
+                description: "Nombre max de groupes renvoyés par l'API (défaut 1000 pour tout récupérer)."
+              },
+              top: {
+                type: "integer",
+                description: "Ne conserver que les N premiers groupes (les plus gros effectifs)."
               },
               registered_after: { type: "string", description: "Filtrer: inscriptions après cette date (YYYY-MM-DD)." },
               registered_before: { type: "string", description: "Filtrer: inscriptions avant cette date (YYYY-MM-DD)." },
@@ -381,8 +392,13 @@ module Eventmaker
       event_id = fetch!(args, "event_id")
       field = fetch!(args, "field")
       q = build_query(args)
+      limit = (args["limit"] || 1000).to_i
 
-      rows = Array(@client.guests_statistics(event_id, stat_types: "count", field: field, q: q))
+      rows = Array(@client.guests_statistics(event_id, stat_types: "count", field: field, q: q, limit: limit))
+      total = rows.sum { |r| (r["count"] || 0).to_i }
+      distinct_groups = rows.size
+
+      rows = rows.first(args["top"].to_i) if args["top"] && args["top"].to_i.positive?
       breakdown = rows.map { |r| { value: r["_id"], count: r["count"] } }
       breakdown = resolve_category_names(event_id, breakdown) if field == "guest_category_id"
 
@@ -390,7 +406,8 @@ module Eventmaker
         event_id: event_id,
         field: field,
         filters: date_filters(args),
-        total: rows.sum { |r| (r["count"] || 0).to_i },
+        total: total,
+        distinct_groups: distinct_groups,
         breakdown: breakdown
       }
     end

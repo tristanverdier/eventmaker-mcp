@@ -64,13 +64,17 @@ module Eventmaker
     #               "payment_status", "label_ids" (nil => default grouping)
     #   q:          search-query string of space-separated `key:value` tokens,
     #               e.g. "registered_after:2026-06-01 registered_before:2026-06-15"
+    #   limit:      max number of groups returned (default server-side ~200);
+    #               raise it to get the full breakdown of a high-cardinality
+    #               field such as company_name. Results are sorted by count desc.
     #
     # Returns an array of { "_id" => <group>, "count" => <n>, ... }.
-    def guests_statistics(event_id, stat_types: "count", field: nil, q: nil, date: nil)
+    def guests_statistics(event_id, stat_types: "count", field: nil, q: nil, date: nil, limit: nil)
       params = { "stat_types" => stat_types }
       params["field"] = field if field
       params["q"] = q if q && !q.empty?
       params["date"] = date if date
+      params["limit"] = limit if limit
       get("/events/#{event_id}/guests/statistics.json", params)
     end
 

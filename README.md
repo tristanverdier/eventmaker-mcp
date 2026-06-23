@@ -85,6 +85,9 @@ Dans `claude_desktop_config.json` :
 - « Combien se sont inscrits avant le 15 juin ? » → `count_registrations(registered_before: "2026-06-15")`
 - « Combien entre le 1er et le 15 juin, par population ? » → `count_registrations(registered_after, registered_before, group_by: "population")`
 - « Inscris Jean Dupont (jean@x.fr) dans la catégorie Clients » → `list_guest_categories` puis `register_guest`
+- « Top 10 des entreprises des inscrits » → `attendance_by_field(field: "company_name", top: 10)`
+  (un seul appel à l'API de stats — pas de parcours de la liste des participants ;
+  noms normalisés en minuscules côté API, et `limit` à monter pour les champs à forte cardinalité)
 
 ## API Eventmaker utilisée
 
